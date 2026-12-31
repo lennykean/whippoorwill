@@ -1,0 +1,49 @@
+# A self-hosted runner needs the label windows-latest, Git, Node.js, PowerShell 7, and the build prerequisites from the README.
+name: Build
+
+# Pull requests from forks are left out, because they would run the code of strangers on your own runner.
+on: push
+
+permissions:
+  contents: write # to make releases
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      # Without this, the newest SDK on the machine builds the project, whatever its version.
+      - name: Choose the .NET 10 SDK
+        run: dotnet new globaljson --sdk-version 10.0.100 --roll-forward latestFeature
+
+      - name: Test
+        run: dotnet test src/Whippoorwill.slnx -c Release
+
+      - name: Build whip.exe
+        run: dotnet publish src/Whippoorwill.App -c Release -o publish
+
+      - name: Zip
+        run: Compress-Archive -Path publish/* -DestinationPath whippoorwill-win-x64.zip
+
+      - name: Attach the zip to the release of the tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          $releases = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/releases"
+          $headers = @{ Authorization = "Bearer $env:TOKEN" }
+          $release = try {
+              Invoke-RestMethod "$releases/tags/$env:GITHUB_REF_NAME" -Headers $headers
+          }
+          catch {
+              $new = @{ tag_name = $env:GITHUB_REF_NAME; name = $env:GITHUB_REF_NAME } | ConvertTo-Json
+              Invoke-RestMethod $releases -Method Post -Headers $headers -ContentType application/json -Body $new
+          }
+          $upload = $release.upload_url -replace '\{.*'
+          Invoke-RestMethod "${upload}?name=whippoorwill-win-x64.zip" -Method Post -Headers $headers `
+              -ContentType application/octet-stream -InFile whippoorwill-win-x64.zip

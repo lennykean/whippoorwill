@@ -1,0 +1,9 @@
+<Solution>
+  <Project Path="Whippoorwill.Abstractions/Whippoorwill.Abstractions.csproj" />
+  <Project Path="Whippoorwill.App/Whippoorwill.App.csproj" />
+  <Project Path="Whippoorwill.Core/Whippoorwill.Core.csproj" />
+  <Project Path="Whippoorwill.Mcp/Whippoorwill.Mcp.csproj" />
+  <Project Path="Whippoorwill.Test.Core/Whippoorwill.Test.Core.csproj" />
+  <Project Path="Whippoorwill.Win32/Whippoorwill.Win32.csproj" />
+  <Project Path="Whippoorwill.Windows/Whippoorwill.Windows.csproj" />
+</Solution>
