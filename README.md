@@ -19,52 +19,19 @@ Multiple agents can run side by side, each with its own session, private clipboa
 
 ## Quick start
 
-Install Whippoorwill, then connect it to your MCP client. It runs on 64-bit Windows 10 (version 2004) or later.
+Whippoorwill runs on 64-bit Windows 10 (version 2004) or later. You can run it from NuGet without installing it, install it as a .NET tool, or use the Windows installer.
 
-### Install
+### Run it from NuGet
 
-With the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) or later, you can skip this step: an MCP client can [run Whippoorwill straight from NuGet](#connect-an-mcp-client).
+To run Whippoorwill without installing it, use `dnx`, which comes with the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) or later. It downloads and runs the newest version.
 
-Otherwise, choose one of the two options. Both add the `whip` command to your `PATH`, so open a new terminal afterward.
-
-**Option 1: Windows installer**
-
-[**Download the installer**](https://github.com/lennykean/whippoorwill/releases/latest/download/whippoorwill-win-x64.msi) and run it. It needs neither .NET nor administrator rights, and installs to `%LOCALAPPDATA%\Programs\Whippoorwill`. The installer is not signed, so Windows can show a warning first: choose **More info > Run anyway**. To upgrade, run the installer of the new version. To uninstall, use **Settings > Apps**.
-
-**Option 2: .NET tool**
-
-With the .NET 10 SDK or later:
+To add it to Claude Code, run:
 
 ```powershell
-dotnet tool install -g Whippoorwill
-```
-
-To upgrade, run `dotnet tool update -g Whippoorwill`. To uninstall, run `dotnet tool uninstall -g Whippoorwill`.
-
-Close your MCP clients before you update the .NET tool or uninstall, because they keep `whip` running. The Windows installer can upgrade while they are open, and they use the new version after a restart. Your settings in `%LOCALAPPDATA%\Whippoorwill` are kept.
-
-You can also [build from source](docs/development.md#build-test-and-publish).
-
-### Connect an MCP client
-
-`whip mcp` starts the stdio MCP server. `dnx` comes with the .NET SDK and, like `npx`, downloads and runs the newest version without an installation. `dnx` and the .NET tool are scripts, so clients start them through `cmd`.
-
-**Claude Code**
-
-```powershell
-# Straight from NuGet, without an installation
 claude mcp add -s user whippoorwill -- cmd /c dnx Whippoorwill --yes mcp
-
-# Windows installer
-claude mcp add -s user whippoorwill -- whip mcp
-
-# .NET tool
-claude mcp add -s user whippoorwill -- cmd /c whip mcp
 ```
 
-**Other MCP clients (Claude Desktop, Cursor, VS Code, etc.)**
-
-Straight from NuGet, without an installation:
+To add it to another MCP client, such as Claude Desktop, Cursor, or VS Code, use this configuration:
 
 ```json
 {
@@ -77,20 +44,21 @@ Straight from NuGet, without an installation:
 }
 ```
 
-With the Windows installer:
+### Install the .NET tool
 
-```json
-{
-  "mcpServers": {
-    "whippoorwill": {
-      "command": "whip",
-      "args": ["mcp"]
-    }
-  }
-}
+To install Whippoorwill with the .NET 10 SDK or later, install the global tool:
+
+```powershell
+dotnet tool install -g Whippoorwill
 ```
 
-With the .NET tool:
+This adds the `whip` command, which is in `%USERPROFILE%\.dotnet\tools`. To add it to Claude Code, run:
+
+```powershell
+claude mcp add -s user whippoorwill -- cmd /c whip mcp
+```
+
+To add it to another MCP client, use this configuration:
 
 ```json
 {
@@ -103,9 +71,40 @@ With the .NET tool:
 }
 ```
 
-Restart a client that was open during the installation, or it does not find `whip`.
+To upgrade it later, close your MCP clients and run `dotnet tool update -g Whippoorwill`.
 
-You can also inspect the tool schemas or run a single tool from the command line with `whip tools` and `whip call`.
+### Use the Windows installer
+
+To install Whippoorwill without the .NET SDK, download and run the [Windows installer](https://github.com/lennykean/whippoorwill/releases/latest/download/whippoorwill-win-x64.msi). It is a native AOT build with no external dependencies, and it does not need administrator rights.
+
+This adds the `whip` command, which is in `%LOCALAPPDATA%\Programs\Whippoorwill`. To add it to Claude Code, open a new terminal and run:
+
+```powershell
+claude mcp add -s user whippoorwill -- whip mcp
+```
+
+To add it to another MCP client, use this configuration:
+
+```json
+{
+  "mcpServers": {
+    "whippoorwill": {
+      "command": "whip",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+
+To upgrade it later, run the installer of the new version and restart your MCP clients.
+
+### Next steps
+
+If your MCP client was open during the installation, restart it so that it finds `whip`.
+
+To inspect the tool schemas or run a single tool from the command line, use `whip tools` and `whip call`.
+
+To build Whippoorwill yourself, see the [development guide](docs/development.md#build-test-and-publish).
 
 ## What to expect
 

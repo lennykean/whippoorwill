@@ -49,7 +49,8 @@ internal sealed class FieldInput(
         if (cameToFront)
         {
             throw new ToolException(
-                ToolErrors.PartialInput, "The click brought the window to the front, so nothing was typed.");
+                ToolErrors.PartialInput,
+                "The click brought the window to the front, so nothing was typed yet. Repeat the call to type.");
         }
 
         var clicked = inputs.FindTextTarget(field.Window) ??

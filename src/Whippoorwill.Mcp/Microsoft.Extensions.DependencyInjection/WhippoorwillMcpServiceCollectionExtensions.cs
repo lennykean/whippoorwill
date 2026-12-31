@@ -24,7 +24,8 @@ public static class WhippoorwillMcpServiceCollectionExtensions
         "get_window_state, act by element_index, then look again: sent only means that the program has the input. " +
         "A batch does this in one call: several steps, and get_window_state as the last one. " +
         "x,y are pixels of the window from its top left corner without the frame, never of the screen, or pixels of " +
-        "a picture if you pass its screenshot_id. Stop if a window comes to the front by itself.";
+        "a picture if you pass its screenshot_id. Some programs come to the front when they get input: look again, " +
+        "then go on.";
 
     /// <summary>Exposes the engine's tools through an MCP server over standard input and output.</summary>
     public static IServiceCollection AddWhippoorwillMcp(this IServiceCollection services)
