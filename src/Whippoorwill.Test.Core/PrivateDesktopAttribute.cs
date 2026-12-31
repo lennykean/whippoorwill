@@ -24,6 +24,9 @@ internal sealed class PrivateDesktopAttribute(string? shared = null) : Attribute
     [ThreadStatic]
     private static Action<string>? _report;
 
+    [ThreadStatic]
+    private static Stopwatch? _clock;
+
     public TestCommand Wrap(TestCommand command)
     {
         return new PrivateDesktopCommand(command, GetName(shared ?? Guid.NewGuid().ToString("N")));
@@ -41,6 +44,32 @@ internal sealed class PrivateDesktopAttribute(string? shared = null) : Attribute
         _report?.Invoke(step);
     }
 
+    /// <summary>Runs a step that has a limit of its own, such as the start of a browser.</summary>
+    internal static T RunUntimed<T>(Func<T> step)
+    {
+        if (_clock is not { } clock)
+        {
+            return step();
+        }
+
+        lock (clock)
+        {
+            clock.Stop();
+        }
+
+        try
+        {
+            return step();
+        }
+        finally
+        {
+            lock (clock)
+            {
+                clock.Start();
+            }
+        }
+    }
+
     /// <summary>Runs an action on a dedicated thread and hidden desktop.</summary>
     internal static void Run(string name, TimeSpan limit, Action action)
     {
@@ -53,8 +82,10 @@ internal sealed class PrivateDesktopAttribute(string? shared = null) : Attribute
         ExceptionDispatchInfo? failure = null;
         var steps = new ConcurrentQueue<string>();
         var started = Stopwatch.GetTimestamp();
+        var clock = Stopwatch.StartNew();
         var thread = new Thread(() =>
         {
+            _clock = clock;
             string? last = null;
             _report = step =>
             {
@@ -80,7 +111,13 @@ internal sealed class PrivateDesktopAttribute(string? shared = null) : Attribute
         };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        var finished = thread.Join(limit);
+        bool finished;
+        do
+        {
+            finished = thread.Join(50);
+        }
+        while (!finished && !IsOver());
+
         CloseDesktop(desktop);
 
         Assert.That(
@@ -89,6 +126,14 @@ internal sealed class PrivateDesktopAttribute(string? shared = null) : Attribute
             () => $"the test did not finish within {limit.TotalSeconds} seconds. Its last steps:\n" +
                 string.Join('\n', steps.TakeLast(ReportedSteps)));
         failure?.Throw();
+
+        bool IsOver()
+        {
+            lock (clock)
+            {
+                return clock.Elapsed >= limit;
+            }
+        }
     }
 
     [DllImport("user32.dll", EntryPoint = "CreateDesktopW", CharSet = CharSet.Unicode)]

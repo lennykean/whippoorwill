@@ -76,7 +76,7 @@ internal sealed class TestBrowser : IDisposable
     private const string Preferences =
         """{"bookmark_bar":{"show_on_all_tabs":true},"vivaldi":{"bookmarks":{"bar":{"visible":true}}}}""";
 
-    private static readonly TimeSpan StartTime = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan StartTime = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan EndTime = TimeSpan.FromSeconds(60);
 
     private readonly string _path;
@@ -85,6 +85,7 @@ internal sealed class TestBrowser : IDisposable
     private readonly bool _hasAppWindows;
     private readonly HttpListener _server;
     private readonly ConcurrentDictionary<string, string> _pages = [];
+    private readonly ConcurrentDictionary<string, long> _requests = [];
     private readonly Queue<WindowInfo> _windows = new();
 
     /// <summary>Uses the installed browser with this program name. A build server must have it.</summary>
@@ -167,6 +168,9 @@ internal sealed class TestBrowser : IDisposable
     [DllImport("kernel32.dll", SetLastError = true)]
     private static extern bool AssignProcessToJobObject(nint job, nint process);
 
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern bool IsProcessInJob(nint process, nint job, out bool result);
+
     [DllImport("kernel32.dll", EntryPoint = "CreateProcessW", CharSet = CharSet.Unicode, SetLastError = true)]
     private static extern bool CreateProcess(
         string path,
@@ -190,6 +194,7 @@ internal sealed class TestBrowser : IDisposable
     private static extern bool CloseHandle(nint handle);
 
     /// <summary>Opens the supplied HTML in a new window and waits for the page's first report.</summary>
+    /// <remarks>This does not count toward the time of the test, because a busy machine can start a browser slowly.</remarks>
     /// <param name="desktop">The private desktop running the tools.</param>
     /// <param name="body">The page body and scripts.</param>
     /// <param name="hasAddressBar">
@@ -198,13 +203,19 @@ internal sealed class TestBrowser : IDisposable
     internal BrowserPage Open(RealDesktop desktop, string body, bool hasAddressBar)
     {
         PrivateDesktopAttribute.Report("open a page");
+        return PrivateDesktopAttribute.RunUntimed(() => OpenPage(desktop, body, hasAddressBar));
+    }
+
+    private BrowserPage OpenPage(RealDesktop desktop, string body, bool hasAddressBar)
+    {
         var name = $"{_pages.Count + 1}.html";
         _pages[$"/{name}"] = $"<!doctype html><meta charset=utf-8>{body}{Report}";
         var catalog = desktop.Get<IWindowCatalog>();
         var known = catalog.Enumerate().Select(window => window.Handle).ToHashSet();
         var address = _server.Prefixes.Single() + name;
+        var started = Stopwatch.GetTimestamp();
         Start(hasAddressBar || !_hasAppWindows ? ["--new-window", address] : [$"--app={address}"]);
-        for (var started = Stopwatch.GetTimestamp(); Stopwatch.GetElapsedTime(started) < StartTime; Thread.Sleep(20))
+        for (; Stopwatch.GetElapsedTime(started) < StartTime; Thread.Sleep(20))
         {
             if (catalog.Enumerate().FirstOrDefault(IsOpened) is { } window)
             {
@@ -213,7 +224,12 @@ internal sealed class TestBrowser : IDisposable
             }
         }
 
-        throw new TimeoutException("The browser did not show the page.");
+        var request = _requests.TryGetValue($"/{name}", out var requested)
+            ? $"asked for it after {Stopwatch.GetElapsedTime(started, requested).TotalSeconds:0.0} s"
+            : "never asked for it";
+        throw new TimeoutException(
+            $"The browser did not show the page within {StartTime.TotalSeconds} seconds, and {request}.\n" +
+            string.Join('\n', [.. DescribeWindows(desktop.Get<IWin32Platform>()), .. DescribeProcesses()]));
 
         bool IsOpened(WindowInfo window)
         {
@@ -235,6 +251,41 @@ internal sealed class TestBrowser : IDisposable
         }
     }
 
+    private static IEnumerable<string> DescribeWindows(IWin32Platform win32)
+    {
+        return win32.EnumerateTopLevelWindows()
+            .Where(window => win32.IsWindowVisible(window) || win32.GetWindowText(window).Length > 0)
+            .Select(window =>
+                $"window {win32.GetClassName(window)} \"{win32.GetWindowText(window)}\" of process " +
+                $"{win32.GetWindowProcessId(window)}, {(win32.IsWindowVisible(window) ? "visible" : "hidden")}");
+    }
+
+    /// <summary>Lists only the processes of this browser, not those of the user or of another test.</summary>
+    private List<string> DescribeProcesses()
+    {
+        var lines = new List<string>();
+        foreach (var process in Process.GetProcesses())
+        {
+            using (process)
+            {
+                try
+                {
+                    if (IsProcessInJob(process.Handle, _job, out var isOurs) && isOurs)
+                    {
+                        var age = (DateTime.Now - process.StartTime).TotalSeconds;
+                        var used = process.TotalProcessorTime.TotalSeconds;
+                        lines.Add($"process {process.Id} {process.ProcessName}, {age:0.0} s old, {used:0.0} s of CPU");
+                    }
+                }
+                catch (Exception e) when (e is Win32Exception or InvalidOperationException)
+                {
+                }
+            }
+        }
+
+        return lines.Count > 0 ? lines : ["The browser has no process."];
+    }
+
     /// <summary>Serves the pages, because a page from a file can lack the suggestions of a datalist.</summary>
     private void ServePages()
     {
@@ -246,7 +297,6 @@ internal sealed class TestBrowser : IDisposable
             }
             catch (Exception e) when (e is HttpListenerException or InvalidOperationException)
             {
-                // The browser gave up on this request, or the server is closed.
             }
         }
     }
@@ -254,7 +304,8 @@ internal sealed class TestBrowser : IDisposable
     private void Answer(HttpListenerContext context)
     {
         using var response = context.Response;
-        if (_pages.TryGetValue(context.Request.Url!.AbsolutePath, out var page))
+        _requests.TryAdd(context.Request.Url!.AbsolutePath, Stopwatch.GetTimestamp());
+        if (_pages.TryGetValue(context.Request.Url.AbsolutePath, out var page))
         {
             response.ContentType = "text/html";
             response.OutputStream.Write(Encoding.UTF8.GetBytes(page));
