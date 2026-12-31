@@ -48,12 +48,16 @@ The solution uses central package management ([Directory.Packages.props](../src/
 # Run the full suite (unit, private-desktop, and browser tests)
 dotnet test src/Whippoorwill.slnx -c Release
 
-# Skip browser integration tests
-dotnet test src/Whippoorwill.slnx -c Release --filter "FullyQualifiedName!~Browser"
+# Run the browser tests in one browser: chrome, msedge, brave, opera or vivaldi
+dotnet test src/Whippoorwill.slnx -c Release --filter "TestCategory=msedge"
+
+# Skip the browser tests
+dotnet test src/Whippoorwill.slnx -c Release --filter "TestCategory!=chrome&TestCategory!=msedge&TestCategory!=brave&TestCategory!=opera&TestCategory!=vivaldi"
 
 # Run the one [Explicit] visible-desktop capture test
 dotnet test src/Whippoorwill.slnx -c Release --filter "FullyQualifiedName~TryCaptureClientBgrx_CapturesAVisibleWindow"
 ```
 
 - **Unit tests:** Test `Core` and helpers against in-memory fakes with no real windows.
-- **Private-desktop and browser tests:** Tests marked `[PrivateDesktop]` open real Win32, WinForms, or Chromium (Edge/Chrome) windows on an isolated, hidden Windows desktop so they do not disturb your desktop. They are skipped automatically if private desktop creation is unavailable.
+- **Private-desktop and browser tests:** Tests marked `[PrivateDesktop]` open real Win32, WinForms, or Chromium windows on an isolated, hidden Windows desktop so they do not disturb your desktop. They are skipped automatically if private desktop creation is unavailable.
+- **Browsers:** The browser tests run in Chrome, Edge, Brave, Opera, and Vivaldi. Whippoorwill finds each one by its registered path or in `PATH`, so an extracted copy works too. A browser that is not installed is skipped by name, but fails the tests if the environment variable `CI` is `true`, as it is on GitHub, where each browser has its own job.

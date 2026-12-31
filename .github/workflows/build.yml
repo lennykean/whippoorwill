@@ -1,18 +1,19 @@
 # A self-hosted runner needs the label windows-latest, Git, Node.js, PowerShell 7, and the build prerequisites from the README.
+# It also needs Chrome, Edge, Brave, Opera and Vivaldi, or Chocolatey and administrator rights to install those that are missing.
 name: Build
 
 # Pull requests from forks are left out, because they would run the code of strangers on your own runner.
 on: push
 
 permissions:
-  contents: write # to make releases
+  contents: read
 
 defaults:
   run:
     shell: pwsh
 
 jobs:
-  windows:
+  test:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
@@ -21,8 +22,68 @@ jobs:
       - name: Choose the .NET 10 SDK
         run: dotnet new globaljson --sdk-version 10.0.100 --roll-forward latestFeature
 
+      - name: Test everything but the browsers
+        run: >-
+          dotnet test src/Whippoorwill.slnx -c Release
+          --filter "TestCategory!=chrome&TestCategory!=msedge&TestCategory!=brave&TestCategory!=opera&TestCategory!=vivaldi"
+          -- RunConfiguration.TreatNoTestsAsError=true
+
+  browser:
+    name: browser (${{ matrix.browser }})
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { browser: chrome, package: googlechrome, folder: Google\Chrome\Application }
+          - { browser: msedge, package: microsoft-edge, folder: Microsoft\Edge\Application }
+          - { browser: brave, package: brave, folder: BraveSoftware\Brave-Browser\Application }
+          - { browser: opera, package: opera, folder: Opera }
+          - { browser: vivaldi, package: vivaldi, folder: Vivaldi\Application }
+    steps:
+      - uses: actions/checkout@v7
+
+      # Without this, the newest SDK on the machine builds the project, whatever its version.
+      - name: Choose the .NET 10 SDK
+        run: dotnet new globaljson --sdk-version 10.0.100 --roll-forward latestFeature
+
+      # Not every installer registers its program, so the tests also look for it in the PATH.
+      - name: Install the browser if it is missing
+        run: |
+          function Find-Browser {
+              $programs = "$env:LOCALAPPDATA\Programs"
+              $env:ProgramFiles, ${env:ProgramFiles(x86)}, $env:LOCALAPPDATA, $programs |
+                  ForEach-Object { Join-Path $_ '${{ matrix.folder }}' '${{ matrix.browser }}.exe' } |
+                  Where-Object { Test-Path $_ } |
+                  Select-Object -First 1
+          }
+          if (-not (Find-Browser)) {
+              choco install ${{ matrix.package }} --yes --no-progress
+          }
+          $path = Find-Browser
+          if (-not $path) {
+              throw '${{ matrix.browser }} is not installed.'
+          }
+          "$path $((Get-Item $path).VersionInfo.ProductVersion)"
+          Split-Path $path >> $env:GITHUB_PATH
+
+      # A missing browser fails the tests here, because GitHub sets CI to true.
       - name: Test
-        run: dotnet test src/Whippoorwill.slnx -c Release
+        run: >-
+          dotnet test src/Whippoorwill.slnx -c Release --filter "TestCategory=${{ matrix.browser }}"
+          -- RunConfiguration.TreatNoTestsAsError=true
+
+  build:
+    needs: [test, browser]
+    runs-on: windows-latest
+    permissions:
+      contents: write # to make releases
+    steps:
+      - uses: actions/checkout@v7
+
+      # Without this, the newest SDK on the machine builds the project, whatever its version.
+      - name: Choose the .NET 10 SDK
+        run: dotnet new globaljson --sdk-version 10.0.100 --roll-forward latestFeature
 
       - name: Build whip.exe
         run: dotnet publish src/Whippoorwill.App -c Release -o publish

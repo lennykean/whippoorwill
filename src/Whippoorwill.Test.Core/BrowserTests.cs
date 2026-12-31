@@ -12,9 +12,13 @@ using Whippoorwill.Abstractions;
 namespace Whippoorwill.Test.Core;
 
 /// <summary>Verifies which page control actually receives input when several share a window handle.</summary>
-[TestFixture]
+[TestFixture("chrome", Category = "chrome")]
+[TestFixture("msedge", Category = "msedge")]
+[TestFixture("brave", Category = "brave")]
+[TestFixture("opera", Category = "opera")]
+[TestFixture("vivaldi", Category = "vivaldi")]
 [NonParallelizable]
-public sealed class BrowserTests
+public sealed class BrowserTests(string browserName)
 {
     private const string Desktop = "browser";
     private const string Sent = "sent";
@@ -64,7 +68,7 @@ public sealed class BrowserTests
     [OneTimeSetUp]
     public void StartBrowser()
     {
-        _browser = new TestBrowser(PrivateDesktopAttribute.GetName(Desktop));
+        _browser = new TestBrowser(PrivateDesktopAttribute.GetName(Desktop), browserName);
     }
 
     [OneTimeTearDown]
@@ -96,11 +100,11 @@ public sealed class BrowserTests
     [PrivateDesktop(Desktop)]
     public void Dispose_LeavesOtherProfilesAlone_EvenIfTheyHaveNoRunningProcess()
     {
-        using var neighbor = new TestBrowser(PrivateDesktopAttribute.GetName(Desktop));
+        using var neighbor = new TestBrowser(PrivateDesktopAttribute.GetName(Desktop), browserName);
         var marker = Path.Combine(neighbor.Folder, "notes.txt");
         File.WriteAllText(marker, "keep");
         string folder;
-        using (var browser = new TestBrowser(PrivateDesktopAttribute.GetName(Desktop)))
+        using (var browser = new TestBrowser(PrivateDesktopAttribute.GetName(Desktop), browserName))
         {
             folder = browser.Folder;
         }
@@ -114,14 +118,15 @@ public sealed class BrowserTests
     [PrivateDesktop(Desktop)]
     public void TextInput_RejectsAButtonByPointOnAFreshPage()
     {
-        using var browser = new TestBrowser(PrivateDesktopAttribute.GetName(Desktop));
+        using var browser = new TestBrowser(PrivateDesktopAttribute.GetName(Desktop), browserName);
         var page = browser.Open(
             _desktop,
             """
-            <button style="width:300px;height:120px" onclick="count.textContent++">Delete</button><p id=count>0</p>
+            <button style="position:fixed;inset:0;width:100%" onclick="count.textContent++">Delete</button>
+            <p id=count>0</p>
             """,
             hasAddressBar: false);
-        var typed = page.Call("type_text", """{"x":60,"y":60,"text":"hello"}""");
+        var typed = page.Call("type_text", """{"x":440,"y":340,"text":"hello"}""");
 
         using var scope = Assert.EnterMultipleScope();
         Assert.That(typed.Error, Is.EqualTo(ToolErrors.UnsupportedInput));
@@ -132,14 +137,14 @@ public sealed class BrowserTests
     [PrivateDesktop(Desktop)]
     public void TextInput_FindsAnEditorByPointOnAFreshPage()
     {
-        using var browser = new TestBrowser(PrivateDesktopAttribute.GetName(Desktop));
+        using var browser = new TestBrowser(PrivateDesktopAttribute.GetName(Desktop), browserName);
         var page = browser.Open(
             _desktop,
             """
-            <input id=editor style="width:300px;height:120px">
+            <input id=editor style="position:fixed;inset:0;width:100%">
             """,
             hasAddressBar: false);
-        var typed = page.Call("type_text", """{"x":60,"y":60,"text":"hello"}""");
+        var typed = page.Call("type_text", """{"x":440,"y":340,"text":"hello"}""");
 
         Assert.That(typed.Text, Is.EqualTo(Sent));
         page.Expect("editor[hello]");
@@ -650,18 +655,18 @@ public sealed class BrowserTests
     [PrivateDesktop(Desktop)]
     public void TypeText_ReplacesTheSelection_OnALongPageThatNobodyLookedAt()
     {
-        using var browser = new TestBrowser(PrivateDesktopAttribute.GetName(Desktop));
+        using var browser = new TestBrowser(PrivateDesktopAttribute.GetName(Desktop), browserName);
         var page = browser.Open(
             _desktop,
             """
-            <input id=a aria-label=Name value="one two" style="width:300px;height:50px"><div></div>
+            <input id=a aria-label=Name value="one two" style="width:100%;height:100vh"><div></div>
             <script>document.querySelector('div').innerHTML = 'text <a href=#>x</a> '.repeat(20000)</script>
             """,
             hasAddressBar: false);
 
-        page.Call("click", """{"x":60,"y":60,"click_count":3}""");
+        page.Call("click", """{"x":440,"y":340,"click_count":3}""");
         page.Find("Edit \"Name\"");
-        var typed = page.Call("type_text", """{"x":60,"y":60,"text":"three"}""").Text;
+        var typed = page.Call("type_text", """{"x":440,"y":340,"text":"three"}""").Text;
 
         Assert.That(typed, Is.EqualTo(Sent));
         page.Expect("a[three]");
@@ -674,7 +679,7 @@ public sealed class BrowserTests
     {
         var page = Open(
             $$"""
-            {{field}}</div>
+            <p>Write to a person</p>{{field}}</div>
             <ul id=list role=listbox hidden><li role=option id=o0>Anna</li><li role=option id=o1>Annette</li></ul>
             <p id=chosen></p>
             <script>
@@ -1227,6 +1232,28 @@ public sealed class BrowserTests
         page.Expect("a[one] b[");
     }
 
+    [TestCase("one\n\n")]
+    [TestCase("one\ntwo\n")]
+    [PrivateDesktop(Desktop)]
+    public void Paste_StopsAtALaterEnter_WhenABusyPageReportsTheNewFocusLate(string text)
+    {
+        var page = Open(
+            """
+            <input id=a aria-label=Code onkeydown="
+                if (event.key != 'Enter') return;
+                event.preventDefault();
+                b.focus();
+                for (const start = performance.now(); performance.now() - start < 150;);">
+            <button id=b onclick="this.id = 'pressed'">Dispatch</button>
+            """);
+
+        var pasted = page.Paste(text, page.Find("Edit \"Code\""));
+
+        using var scope = Assert.EnterMultipleScope();
+        Assert.That(pasted, Does.StartWith(ToolErrors.PartialInput));
+        page.Expect("a[one] b[");
+    }
+
     [Test]
     [PrivateDesktop(Desktop)]
     public void Paste_FillsOneFieldAfterTheOther_WhenEnterMovesOn()
@@ -1765,6 +1792,7 @@ public sealed class BrowserTests
     {
         var page = Open(
             """
+            <p>Write to Anna</p>
             <div role=textbox aria-label=Message style="height:300px" onclick="document.getElementById('a').focus()">
             <div id=a contenteditable role=textbox aria-label=Text></div></div>
             """);
@@ -1783,14 +1811,15 @@ public sealed class BrowserTests
     public void Click_DoesNotHitASuggestionOfTheAddressBar_ThatCoversAControl()
     {
         var page = Open(
-            "<button id=a aria-label=Save style='width:700px;height:200px' onclick='this.id = `saved`'></button>",
+            "<button id=a aria-label=Save style='width:700px;height:80px' onclick='this.id = `saved`'></button>",
             hasAddressBar: true);
-        page.Type("about:v", page.Find("Edit \"Address and search bar\""));
-        page.Find("ListItem \"");
+        var address = page.FindAddressBar();
+        page.Type("localhost/shelf", page.Find(address));
+        page.FindByName("Shelf");
 
-        var (save, bookmark) = (page.Find("Button \"Save\""), page.Find("Button \"Second bookmark\""));
+        var (save, bookmark) = (page.Find("Button \"Save\""), page.FindByName("Third bookmark"));
         string[] covered = [page.Click(save), page.Click(bookmark)];
-        string[] dismissed = [page.Click(page.Find("Edit \"Address and search bar\"")), page.Press("Escape")];
+        string[] dismissed = [page.Click(page.Find(address)), page.Press("Escape")];
         Assert.That(dismissed, Is.All.EqualTo(Sent));
         var free = page.Click(page.Find("Button \"Save\""));
 
@@ -1798,6 +1827,25 @@ public sealed class BrowserTests
         Assert.That(covered, Is.All.StartWith(ToolErrors.Covered));
         Assert.That(free, Is.EqualTo(Sent));
         page.Expect("saved[");
+    }
+
+    [TestCase("<button style='width:300px;height:80px'>Save</button>", "role=option", "ListItem")]
+    [TestCase("<iframe style='width:300px;height:80px' srcdoc='<button style=height:60px>Save'></iframe>", "", "Text")]
+    [PrivateDesktop(Desktop)]
+    public void Click_DoesNotHitAPartOfThePage_ThatCoversAControl(string control, string role, string cover)
+    {
+        var page = Open(
+            $$"""
+            {{control}}<div style="position:absolute;inset:0 0 auto 0;background:white" role=listbox>
+            <div id=a {{role}} style="height:120px" onclick="this.textContent = 'picked'">Anna</div></div>
+            """);
+        page.Find($"{cover} \"Anna\"");
+
+        var clicked = page.Click(page.Find("Button \"Save\""));
+
+        using var scope = Assert.EnterMultipleScope();
+        Assert.That(clicked, Does.StartWith(ToolErrors.Covered));
+        page.Expect("a[Anna]");
     }
 
     [Test]

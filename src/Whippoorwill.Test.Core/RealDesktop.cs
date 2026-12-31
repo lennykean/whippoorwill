@@ -92,6 +92,7 @@ internal sealed class RealDesktop : IDisposable
 
     internal ToolResult Call(string tool, [StringSyntax(StringSyntaxAttribute.Json)] string arguments)
     {
+        PrivateDesktopAttribute.Report($"{tool} {arguments}");
         var result = Get<IComputerUseEngine>()
             .ExecuteAsync(tool, JsonElement.Parse(arguments))
             .AsTask()

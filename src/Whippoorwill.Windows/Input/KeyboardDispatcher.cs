@@ -422,6 +422,7 @@ internal sealed class KeyboardDispatcher(
         {
             var isChromium = IsChromium(target);
             var isFirstLine = true;
+            var mayMove = true;
             for (var i = 0; i < text.Length; i++)
             {
                 if (text[i] == '\r' && i + 1 < text.Length && text[i + 1] == '\n')
@@ -456,6 +457,10 @@ internal sealed class KeyboardDispatcher(
                     await Task.Delay(ResumePause, time, cancellationToken).ConfigureAwait(false);
                 }
 
+                var tracked = isBreak && mayMove && i + 1 < text.Length ? target.Focus : null;
+                var focused = tracked is null
+                    ? null
+                    : await tracked.FindFocusedAsync(cancellationToken).ConfigureAwait(false);
                 EnsureCanSend(target, cancellationToken);
 
                 // Posting characters avoids keyboard layout and Caps Lock dependencies.
@@ -477,6 +482,13 @@ internal sealed class KeyboardDispatcher(
                 }
 
                 await Task.Delay(KeyPause, time, cancellationToken).ConfigureAwait(false);
+
+                // A busy page reports late that Enter moved the focus, and the rest could press a button. An editor
+                // that kept the focus once takes the other lines without this wait.
+                if (tracked is not null)
+                {
+                    mayMove = await tracked.WaitForMoveAsync(focused, cancellationToken).ConfigureAwait(false);
+                }
             }
 
             EnsureCanSend(target, cancellationToken);

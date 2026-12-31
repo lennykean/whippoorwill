@@ -25,9 +25,31 @@ internal sealed class BrowserPage(RealDesktop desktop, nint window)
         return look!.FindIndex(control);
     }
 
+    /// <summary>Waits for a control of the browser itself by the start of its name. Its role differs.</summary>
+    internal int FindByName(string name)
+    {
+        ToolResult? look = null;
+        var pattern = $"^ *(\\d+) \\w+ \"{Regex.Escape(name)}";
+        Assert.That(
+            () => (look = Call("get_window_state", """{"include_screenshot":false}""")).Text,
+            Does.Match($"(?m){pattern}").After(5).Seconds.PollEvery(50).MilliSeconds);
+        var index = Regex.Match(look!.Text, pattern, RegexOptions.Multiline).Groups[1].Value;
+        return int.Parse(index, CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>Finds the address bar by its content, because its name differs between browsers.</summary>
+    internal string FindAddressBar()
+    {
+        var look = Call("get_window_state", """{"include_screenshot":false}""");
+        var control = Regex.Match(look.Text, "^ *\\d+ (Edit \"[^\"]+\") =\"[^\"]*localhost:", RegexOptions.Multiline);
+        Assert.That(control.Success, Is.True, look.Text);
+        return control.Groups[1].Value;
+    }
+
     /// <summary>Waits for the title to report a field value or the focused element.</summary>
     internal void Expect(string expected)
     {
+        PrivateDesktopAttribute.Report($"expect {expected}");
         Assert.That(() => Title, Does.Contain($" {expected}").After(5).Seconds.PollEvery(20).MilliSeconds);
     }
 

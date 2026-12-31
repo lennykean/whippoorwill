@@ -10,8 +10,11 @@ using Whippoorwill.Win32;
 
 namespace Whippoorwill.Test.Core;
 
-[TestFixture("default")]
-[TestFixture("brave")]
+[TestFixture("chrome", Category = "chrome")]
+[TestFixture("msedge", Category = "msedge")]
+[TestFixture("brave", Category = "brave")]
+[TestFixture("opera", Category = "opera")]
+[TestFixture("vivaldi", Category = "vivaldi")]
 [NonParallelizable]
 public sealed class BrowserFocusTests(string browserName)
 {
@@ -51,7 +54,7 @@ public sealed class BrowserFocusTests(string browserName)
         WithWriter((page, _) =>
         {
             var play = page.Find("Button \"Play\"");
-            page.Expect("visibility[hidden]");
+            page.Expect("visibility[stopped]");
             Assert.That(page.Click(play), Is.EqualTo("sent"));
             page.Expect("events[duplay]");
         },
@@ -193,8 +196,8 @@ public sealed class BrowserFocusTests(string browserName)
     {
         WithWriter((page, bounds) =>
         {
-            var x = (int)(bounds.Width * 0.1);
-            var to = (int)(bounds.Width * 0.4);
+            var x = bounds.X + (int)(bounds.Width * 0.1);
+            var to = bounds.X + (int)(bounds.Width * 0.4);
             var y = bounds.Center.Y + (row * bounds.Height);
             var drag = page.Call("drag", $$"""{"x":{{x}},"y":{{y}},"to_x":{{to}},"to_y":{{y}}}""");
             Assert.That(drag.Text, Is.EqualTo("sent"));
@@ -208,6 +211,29 @@ public sealed class BrowserFocusTests(string browserName)
                 page.Expect("text[abcdefghijklmnopqrstuv]");
             }
         }, onSelection: "if (/^cdefgh/i.test(window.getSelection().toString())) text.select();");
+    }
+
+    [Test]
+    [PrivateDesktop(Desktop)]
+    public void Copy_ReadsTheTextOfAPageInsideOfThePage()
+    {
+        WithWriter((page, bounds) =>
+        {
+            page.Find("Text \"abcdefghijklmnopqrstuv\"");
+            var (x, y) = (bounds.X + 450, bounds.Center.Y);
+            var drag = page.Call("drag", $$"""{"x":{{x + 20}},"y":{{y}},"to_x":{{x + 80}},"to_y":{{y}}}""");
+            Assert.That(drag.Text, Is.EqualTo("sent"));
+
+            var copied = page.Call("copy", "{}");
+
+            Assert.That(copied.Text, Does.Contain("cdefgh"));
+        }, setup:
+            """
+            const frame = document.createElement('iframe');
+            frame.srcdoc = '<body style="margin:0;font:16px/40px monospace">abcdefghijklmnopqrstuv';
+            frame.style = 'position:absolute;top:0;left:450px;width:240px;height:40px;border:0';
+            document.body.append(frame);
+            """);
     }
 
     [Test]
@@ -290,8 +316,8 @@ public sealed class BrowserFocusTests(string browserName)
 
             string Drag(int row, double start, double end)
             {
-                var x = (int)(bounds.Width * start);
-                var to = (int)(bounds.Width * end);
+                var x = bounds.X + (int)(bounds.Width * start);
+                var to = bounds.X + (int)(bounds.Width * end);
                 var y = bounds.Center.Y + (row * bounds.Height);
                 return page.Call("drag", $$"""{"x":{{x}},"y":{{y}},"to_x":{{to}},"to_y":{{y}}}""").Text;
             }
@@ -307,15 +333,14 @@ public sealed class BrowserFocusTests(string browserName)
     {
         var win32 = new BrowserPlatform();
         using var desktop = new RealDesktop(platform: win32);
-        var name = browserName == "default" ? null : browserName;
-        using var browser = new TestBrowser(PrivateDesktopAttribute.GetName(Desktop), name)
+        using var browser = new TestBrowser(PrivateDesktopAttribute.GetName(Desktop), browserName)
         {
             UseDefaultRendering = true
         };
 
         // Visibility changes in the title would invalidate element indexes in unrelated tests.
         var visibility = coverTarget
-            ? "document.getElementById('visibility').textContent = document.visibilityState;"
+            ? "if (hasStopped()) document.getElementById('visibility').textContent = 'stopped';"
             : "";
         var page = browser.Open(
             desktop,
@@ -338,6 +363,7 @@ public sealed class BrowserFocusTests(string browserName)
             <div id=panel role=group><input id=inside aria-label=Inside value=keep></div>
             <button id=under></button><input id=over aria-label=Over>
             <script>
+            STOPWATCH
             SETUP
             setInterval(() => {
                 document.getElementById('length').textContent = field.value.length;
@@ -353,7 +379,8 @@ public sealed class BrowserFocusTests(string browserName)
                 document.getElementById('selection').textContent = window.getSelection().toString();
             });
             </script>
-            """.Replace("VISIBILITY", visibility).Replace("SETUP", setup).Replace("ON_SELECTION", onSelection),
+            """.Replace("STOPWATCH", TestBrowser.StopWatch)
+                .Replace("VISIBILITY", visibility).Replace("SETUP", setup).Replace("ON_SELECTION", onSelection),
             hasAddressBar: true);
         var catalog = desktop.Get<IWindowCatalog>();
         var target = catalog.Enumerate().Single(w => w.Title.StartsWith("Page play[", StringComparison.Ordinal));
@@ -385,7 +412,7 @@ public sealed class BrowserFocusTests(string browserName)
             cover.Bounds = new Rectangle(area.X - 50, area.Y - 50, area.Width + 100, area.Height + 100);
             cover.TopMost = true;
             Application.DoEvents();
-            page.Expect("visibility[hidden]");
+            page.Expect("visibility[stopped]");
         }
 
         win32.Browser = target.Handle;

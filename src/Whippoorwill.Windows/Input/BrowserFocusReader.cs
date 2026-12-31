@@ -59,7 +59,7 @@ internal sealed class BrowserFocusReader(
                 return before;
             }
 
-            var current = tree.FindFocused(hit.Receiver);
+            var current = FindFocused(hit.Receiver);
             if (current is null || current.Role is "Document" or "Window" or "Pane" ||
                 (editor is not null && tree.AreSame(current, editor)))
             {
@@ -94,17 +94,35 @@ internal sealed class BrowserFocusReader(
             return false;
         }
 
-        var focused = tree.FindFocused(hit.Receiver);
+        var focused = FindFocused(hit.Receiver);
         return focused is not null && IsResult(focused)
             ? FindCaret(focused) is { } owner && MatchesEditor(editor, owner, window)
             : focused is not null && tree.AreSame(editor, focused);
+    }
+
+    internal UiaElement? ReadFocused(nint receiver)
+    {
+        using var dpi = win32.EnterPerMonitorDpiAwareness();
+        return FindFocused(receiver);
+    }
+
+    /// <summary>Waits until focus rests on another control, or until it had enough time to move.</summary>
+    internal async Task<bool> WaitForMoveAsync(nint receiver, UiaElement? previous)
+    {
+        var (focused, _) = await WatchAsync(receiver, HasMoved).ConfigureAwait(false);
+        return focused is null || HasMoved(focused);
+
+        bool HasMoved(UiaElement control)
+        {
+            return previous is null || !tree.AreSame(previous, control);
+        }
     }
 
     /// <summary>Verifies the focus sample that the caller will use for input or selection.</summary>
     internal FocusSample ReadFocused(nint receiver, WindowInfo window, List<FocusOwner> owners, bool follow)
     {
         using var dpi = win32.EnterPerMonitorDpiAwareness();
-        var focused = tree.FindFocused(receiver);
+        var focused = FindFocused(receiver);
         if (focused is null && owners.Count > 0)
         {
             throw new ToolException(ToolErrors.ClickRequired);
@@ -217,7 +235,7 @@ internal sealed class BrowserFocusReader(
             var root = tree.FindPathToWindow(focused).Last();
 
             // Chromium reports the dropdown item while the original field still receives text.
-            if (activeEditor is not null && focused.Role == "ListItem" && root is { Role: "Pane", Window: not 0 })
+            if (activeEditor is not null && focused.Role == "ListItem" && IsPopup(root, receiver))
             {
                 return [activeEditor, new FocusOwner(focused)];
             }
@@ -238,7 +256,7 @@ internal sealed class BrowserFocusReader(
     {
         using var dpi = win32.EnterPerMonitorDpiAwareness();
         return owners.Count > 0 && (!mayFollow || owners.Exists(owner => owner.TakesText)) &&
-            VerifyFocus(tree.FindFocused(receiver), window, owners) is null;
+            VerifyFocus(FindFocused(receiver), window, owners) is null;
     }
 
     /// <summary>Compares a legacy focus owner with an editor reported by native UI Automation.</summary>
@@ -265,6 +283,38 @@ internal sealed class BrowserFocusReader(
         {
             return owner.Name.Length > 0 && focused.Name == owner.Name;
         }
+    }
+
+    /// <summary>Finds the focused control, or the dropdown item around it.</summary>
+    /// <remarks>
+    /// Chromium highlights a dropdown item by reporting focus on the item or on something inside of it. A button or
+    /// editor inside of the item is a control of its own.
+    /// </remarks>
+    private UiaElement? FindFocused(nint receiver)
+    {
+        var focused = tree.FindFocused(receiver);
+        if (focused is null or { Role: "ListItem" or "Document" } || IsControl(focused))
+        {
+            return focused;
+        }
+
+        var path = tree.FindPathToWindow(focused).ToArray();
+        return Array.Find(path, part => part.Role == "ListItem" || IsControl(part)) is { Role: "ListItem" } item &&
+            IsPopup(path[^1], receiver)
+                ? item
+                : focused;
+
+        static bool IsControl(UiaElement part)
+        {
+            return TargetClassifier.IsActionRole(part.Role) || TargetClassifier.IsEditor(part);
+        }
+    }
+
+    /// <summary>Recognizes a dropdown, which has a window of its own.</summary>
+    private bool IsPopup(UiaElement root, nint receiver)
+    {
+        return root is { Role: "Pane", Window: not 0 } &&
+            win32.GetRootAncestor(root.Window) != win32.GetRootAncestor(receiver);
     }
 
     private bool IsResult(UiaElement control)
@@ -425,7 +475,7 @@ internal sealed class BrowserFocusReader(
         {
             await Task.Delay(SettlePause, time).ConfigureAwait(false);
             using var dpi = win32.EnterPerMonitorDpiAwareness();
-            var focused = tree.FindFocused(receiver);
+            var focused = FindFocused(receiver);
             var isSettled = focused is not null && last is not null &&
                 tree.AreSame(last, focused) && maySettle(focused);
             if (isSettled || time.GetElapsedTime(started) >= SettleTime)
