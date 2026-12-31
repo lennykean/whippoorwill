@@ -20,12 +20,6 @@ public sealed class BrowserFocusTests(string browserName)
 {
     private const string Desktop = "focus";
 
-    [OneTimeSetUp]
-    public void StartBrowser()
-    {
-        TestBrowser.WarmUp(browserName);
-    }
-
     [Test]
     [PrivateDesktop(Desktop)]
     public void PageClicks_LeaveTheOtherWindowTyping()

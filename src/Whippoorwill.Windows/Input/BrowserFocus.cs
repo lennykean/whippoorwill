@@ -48,6 +48,16 @@ internal sealed class BrowserFocus(
         }
     }
 
+    public ValueTask<UiaElement?> FindFocusedAsync(CancellationToken cancellationToken)
+    {
+        return reader.ObserveAsync(() => Task.FromResult(reader.ReadFocused(receiver)), cancellationToken);
+    }
+
+    public ValueTask<bool> WaitForMoveAsync(UiaElement? previous, CancellationToken cancellationToken)
+    {
+        return reader.ObserveAsync(() => reader.WaitForMoveAsync(receiver, previous), cancellationToken);
+    }
+
     internal ValueTask<UiaElement?> SelectionOwnerAsync(CancellationToken cancellationToken)
     {
         return reader.ObserveAsync(FindAsync, cancellationToken);

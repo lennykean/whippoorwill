@@ -68,7 +68,6 @@ public sealed class BrowserTests(string browserName)
     [OneTimeSetUp]
     public void StartBrowser()
     {
-        TestBrowser.WarmUp(browserName);
         _browser = new TestBrowser(PrivateDesktopAttribute.GetName(Desktop), browserName);
     }
 
@@ -1227,6 +1226,28 @@ public sealed class BrowserTests(string browserName)
             """);
 
         var pasted = page.Paste("one\n\n", page.Find("Edit \"Code\""));
+
+        using var scope = Assert.EnterMultipleScope();
+        Assert.That(pasted, Does.StartWith(ToolErrors.PartialInput));
+        page.Expect("a[one] b[");
+    }
+
+    [TestCase("one\n\n")]
+    [TestCase("one\ntwo\n")]
+    [PrivateDesktop(Desktop)]
+    public void Paste_StopsAtALaterEnter_WhenABusyPageReportsTheNewFocusLate(string text)
+    {
+        var page = Open(
+            """
+            <input id=a aria-label=Code onkeydown="
+                if (event.key != 'Enter') return;
+                event.preventDefault();
+                b.focus();
+                for (const start = performance.now(); performance.now() - start < 150;);">
+            <button id=b onclick="this.id = 'pressed'">Dispatch</button>
+            """);
+
+        var pasted = page.Paste(text, page.Find("Edit \"Code\""));
 
         using var scope = Assert.EnterMultipleScope();
         Assert.That(pasted, Does.StartWith(ToolErrors.PartialInput));

@@ -100,6 +100,24 @@ internal sealed class BrowserFocusReader(
             : focused is not null && tree.AreSame(editor, focused);
     }
 
+    internal UiaElement? ReadFocused(nint receiver)
+    {
+        using var dpi = win32.EnterPerMonitorDpiAwareness();
+        return FindFocused(receiver);
+    }
+
+    /// <summary>Waits until focus rests on another control, or until it had enough time to move.</summary>
+    internal async Task<bool> WaitForMoveAsync(nint receiver, UiaElement? previous)
+    {
+        var (focused, _) = await WatchAsync(receiver, HasMoved).ConfigureAwait(false);
+        return focused is null || HasMoved(focused);
+
+        bool HasMoved(UiaElement control)
+        {
+            return previous is null || !tree.AreSame(previous, control);
+        }
+    }
+
     /// <summary>Verifies the focus sample that the caller will use for input or selection.</summary>
     internal FocusSample ReadFocused(nint receiver, WindowInfo window, List<FocusOwner> owners, bool follow)
     {

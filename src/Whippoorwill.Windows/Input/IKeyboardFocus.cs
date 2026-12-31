@@ -1,6 +1,8 @@
 using System.Threading;
 using System.Threading.Tasks;
 
+using Whippoorwill.Win32;
+
 namespace Whippoorwill.Windows.Input;
 
 internal interface IKeyboardFocus
@@ -13,6 +15,12 @@ internal interface IKeyboardFocus
         bool lineBreak,
         bool firstLine,
         CancellationToken cancellationToken);
+
+    /// <summary>Finds the control with focus, to notice when Enter moves it.</summary>
+    ValueTask<UiaElement?> FindFocusedAsync(CancellationToken cancellationToken);
+
+    /// <summary>Waits a limited time until another control has focus. False means that it stayed.</summary>
+    ValueTask<bool> WaitForMoveAsync(UiaElement? previous, CancellationToken cancellationToken);
 
     /// <summary>Keeps the same editor while the page processes an edit.</summary>
     IKeyboardFocus AfterEdit();

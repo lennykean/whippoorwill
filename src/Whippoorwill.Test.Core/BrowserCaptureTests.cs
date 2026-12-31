@@ -22,15 +22,48 @@ public sealed class BrowserCaptureTests(string browserName)
 {
     private const string Desktop = "covered";
 
-    [OneTimeSetUp]
-    public void StartBrowser()
+    [Test]
+    [PrivateDesktop(Desktop)]
+    public void Look_RefreshesACoveredPage_AndLetsItStopDrawingAgain()
     {
-        TestBrowser.WarmUp(browserName);
+        WithCoveredPage((desktop, page) =>
+        {
+            var look = page.Call("get_window_state", "{}");
+            Assert.That(Center(look), Is.EqualTo(SKColors.Lime));
+            page.Expect("state[2]");
+            var cached = desktop.Call(
+                "inspect_region",
+                $$"""{"screenshot_id":"{{look.FindScreenshotId()}}","grid":0}""");
+            Assert.That(Center(cached), Is.EqualTo(SKColors.Lime));
+            var fresh = page.Call("inspect_region", """{"grid":0}""");
+            Assert.That(Center(fresh), Is.EqualTo(SKColors.Blue));
+            page.Expect("state[3]");
+        });
     }
 
     [Test]
     [PrivateDesktop(Desktop)]
-    public void Look_RefreshesACoveredPage_AndLetsItStopDrawingAgain()
+    public void Wait_RefreshesACoveredPage_AndLetsItStopDrawingAgain()
+    {
+        WithCoveredPage((_, page) =>
+        {
+            var settled = page.Call("wait_for", """{"condition":"settled","include_screenshot":true}""");
+            Assert.That(Center(settled), Is.EqualTo(SKColors.Lime));
+            page.Expect("state[2]");
+            page.Call("get_window_state", """{"include_screenshot":false}""");
+            page.Expect("state[3]");
+        });
+    }
+
+    private static SKColor Center(ToolResult result)
+    {
+        Assert.That(result.Png, Is.Not.Null, result.Text);
+        using var bitmap = SKBitmap.Decode(result.Png);
+        return bitmap.GetPixel(bitmap.Width / 2, bitmap.Height / 2);
+    }
+
+    /// <summary>Covers a page that changes its color each time it stops drawing.</summary>
+    private void WithCoveredPage(Action<RealDesktop, BrowserPage> exercise)
     {
         using var desktop = new RealDesktop();
         using var browser = new TestBrowser(PrivateDesktopAttribute.GetName(Desktop), browserName)
@@ -69,31 +102,11 @@ public sealed class BrowserCaptureTests(string browserName)
         Assert.That(catalog.MayHaveStaleFrame(window), Is.True);
         var front = win32.GetForegroundWindow();
 
-        var look = page.Call("get_window_state", "{}");
-        Assert.That(Center(look), Is.EqualTo(SKColors.Lime));
-        page.Expect("state[2]");
-        var cached = desktop.Call("inspect_region", $$"""{"screenshot_id":"{{look.FindScreenshotId()}}","grid":0}""");
-        Assert.That(Center(cached), Is.EqualTo(SKColors.Lime));
-        var fresh = page.Call("inspect_region", """{"grid":0}""");
-        Assert.That(Center(fresh), Is.EqualTo(SKColors.Blue));
-        page.Expect("state[3]");
-
-        var settled = page.Call("wait_for", """{"condition":"settled","include_screenshot":true}""");
-        Assert.That(Center(settled), Is.EqualTo(SKColors.Yellow));
-        page.Expect("state[4]");
-        page.Call("get_window_state", """{"include_screenshot":false}""");
-        page.Expect("state[5]");
+        exercise(desktop, page);
 
         using var scope = Assert.EnterMultipleScope();
         Assert.That(win32.GetForegroundWindow(), Is.EqualTo(front));
         Assert.That(win32.GetWindowBounds(window.Handle), Is.EqualTo(bounds));
         Assert.That(catalog.MayHaveStaleFrame(window), Is.True);
-    }
-
-    private static SKColor Center(ToolResult result)
-    {
-        Assert.That(result.Png, Is.Not.Null, result.Text);
-        using var bitmap = SKBitmap.Decode(result.Png);
-        return bitmap.GetPixel(bitmap.Width / 2, bitmap.Height / 2);
     }
 }

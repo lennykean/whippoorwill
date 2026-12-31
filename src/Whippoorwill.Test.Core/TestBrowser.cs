@@ -40,7 +40,10 @@ internal sealed class TestBrowser : IDisposable
         """;
 
     /// <summary>Script that counts how often the page stopped drawing, such as when a window covers it.</summary>
-    /// <remarks>The visibility events are not enough. A page inside of another page can stop without one.</remarks>
+    /// <remarks>
+    /// The visibility events are not enough. A page inside of another page can stop without one. The limit is below the
+    /// second between two timer ticks of a hidden page, so the next tick notices the stop.
+    /// </remarks>
     internal const string StopWatch =
         """
         let stops = 0, asked = 0, isStopped = false;
@@ -50,7 +53,7 @@ internal sealed class TestBrowser : IDisposable
                 asked = performance.now();
                 requestAnimationFrame(() => setTimeout(() => [asked, isStopped] = [0, false], 100));
             }
-            if (isStopped || performance.now() - asked < 1000) return false;
+            if (isStopped || performance.now() - asked < 900) return false;
             stops++;
             return isStopped = true;
         };
@@ -73,8 +76,8 @@ internal sealed class TestBrowser : IDisposable
     private const string Preferences =
         """{"bookmark_bar":{"show_on_all_tabs":true},"vivaldi":{"bookmarks":{"bar":{"visible":true}}}}""";
 
+    private static readonly TimeSpan StartTime = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan EndTime = TimeSpan.FromSeconds(60);
-    private static readonly HashSet<string> Warm = [];
 
     private readonly string _path;
     private readonly string _desktop;
@@ -115,8 +118,6 @@ internal sealed class TestBrowser : IDisposable
 
     internal bool UseDefaultRendering { get; init; }
 
-    private TimeSpan StartTime { get; init; } = TimeSpan.FromSeconds(15);
-
     public void Dispose()
     {
         PrivateDesktopAttribute.Report("close the browser");
@@ -135,27 +136,6 @@ internal sealed class TestBrowser : IDisposable
             {
             }
         }
-    }
-
-    /// <summary>Starts each browser once before its timed tests, because the first start on a machine is slow.</summary>
-    internal static void WarmUp(string browser)
-    {
-        if (!Warm.Add(browser))
-        {
-            return;
-        }
-
-        var name = PrivateDesktopAttribute.GetName("warm");
-        PrivateDesktopAttribute.Run(name, TimeSpan.FromMinutes(2), () =>
-        {
-            using var desktop = new RealDesktop();
-            using var first = new TestBrowser(name, browser)
-            {
-                UseDefaultRendering = true,
-                StartTime = TimeSpan.FromSeconds(60)
-            };
-            first.Open(desktop, "<p>Warm", hasAddressBar: true);
-        });
     }
 
     /// <summary>Listens on a free port, because the HTTP server of Windows cannot choose one.</summary>
