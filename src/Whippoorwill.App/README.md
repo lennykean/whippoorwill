@@ -2,7 +2,7 @@
 
 Background computer-use [MCP](https://modelcontextprotocol.io) server for Windows. It lets AI agents operate desktop apps behind your own windows, without taking over your mouse and keyboard.
 
-It needs the .NET 10 SDK or later, and 64-bit Windows 10 (version 2004) or later. Add it to your MCP client as a stdio server, and `dnx` downloads and runs it without an installation. The command is `cmd`, because `dnx` is a script:
+Add this to your MCP client, and it runs without an installation:
 
 ```json
 {
@@ -15,10 +15,12 @@ It needs the .NET 10 SDK or later, and 64-bit Windows 10 (version 2004) or later
 }
 ```
 
-To get the `whip` command as well, install it, and use `whip` in place of `dnx Whippoorwill --yes`:
+Or install the `whip` command, and use `whip` in place of `dnx Whippoorwill --yes`:
 
 ```powershell
 dotnet tool install -g Whippoorwill
 ```
 
-See the [README on GitHub](https://github.com/lennykean/whippoorwill#readme) for what to expect, the settings, and a Windows installer that needs no .NET.
+Both work on 64-bit Windows 10 (version 2004) or later. `dnx` and `dotnet tool` come with the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) or later. Without it, use the [Windows installer](https://github.com/lennykean/whippoorwill#install).
+
+See the [README on GitHub](https://github.com/lennykean/whippoorwill#readme) for what to expect and the settings.
