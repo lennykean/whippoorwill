@@ -73,8 +73,8 @@ internal sealed class TestBrowser : IDisposable
     private const string Preferences =
         """{"bookmark_bar":{"show_on_all_tabs":true},"vivaldi":{"bookmarks":{"bar":{"visible":true}}}}""";
 
-    private static readonly TimeSpan StartTime = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan EndTime = TimeSpan.FromSeconds(60);
+    private static readonly HashSet<string> Warm = [];
 
     private readonly string _path;
     private readonly string _desktop;
@@ -115,8 +115,11 @@ internal sealed class TestBrowser : IDisposable
 
     internal bool UseDefaultRendering { get; init; }
 
+    private TimeSpan StartTime { get; init; } = TimeSpan.FromSeconds(15);
+
     public void Dispose()
     {
+        PrivateDesktopAttribute.Report("close the browser");
         CloseHandle(_job);
         _server.Close();
 
@@ -132,6 +135,27 @@ internal sealed class TestBrowser : IDisposable
             {
             }
         }
+    }
+
+    /// <summary>Starts each browser once before its timed tests, because the first start on a machine is slow.</summary>
+    internal static void WarmUp(string browser)
+    {
+        if (!Warm.Add(browser))
+        {
+            return;
+        }
+
+        var name = PrivateDesktopAttribute.GetName("warm");
+        PrivateDesktopAttribute.Run(name, TimeSpan.FromMinutes(2), () =>
+        {
+            using var desktop = new RealDesktop();
+            using var first = new TestBrowser(name, browser)
+            {
+                UseDefaultRendering = true,
+                StartTime = TimeSpan.FromSeconds(60)
+            };
+            first.Open(desktop, "<p>Warm", hasAddressBar: true);
+        });
     }
 
     /// <summary>Listens on a free port, because the HTTP server of Windows cannot choose one.</summary>
@@ -193,6 +217,7 @@ internal sealed class TestBrowser : IDisposable
     /// </param>
     internal BrowserPage Open(RealDesktop desktop, string body, bool hasAddressBar)
     {
+        PrivateDesktopAttribute.Report("open a page");
         var name = $"{_pages.Count + 1}.html";
         _pages[$"/{name}"] = $"<!doctype html><meta charset=utf-8>{body}{Report}";
         var catalog = desktop.Get<IWindowCatalog>();

@@ -49,6 +49,7 @@ internal sealed class BrowserPage(RealDesktop desktop, nint window)
     /// <summary>Waits for the title to report a field value or the focused element.</summary>
     internal void Expect(string expected)
     {
+        PrivateDesktopAttribute.Report($"expect {expected}");
         Assert.That(() => Title, Does.Contain($" {expected}").After(5).Seconds.PollEvery(20).MilliSeconds);
     }
 

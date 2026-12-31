@@ -22,6 +22,12 @@ public sealed class BrowserCaptureTests(string browserName)
 {
     private const string Desktop = "covered";
 
+    [OneTimeSetUp]
+    public void StartBrowser()
+    {
+        TestBrowser.WarmUp(browserName);
+    }
+
     [Test]
     [PrivateDesktop(Desktop)]
     public void Look_RefreshesACoveredPage_AndLetsItStopDrawingAgain()

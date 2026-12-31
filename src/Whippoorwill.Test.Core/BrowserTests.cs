@@ -68,6 +68,7 @@ public sealed class BrowserTests(string browserName)
     [OneTimeSetUp]
     public void StartBrowser()
     {
+        TestBrowser.WarmUp(browserName);
         _browser = new TestBrowser(PrivateDesktopAttribute.GetName(Desktop), browserName);
     }
 

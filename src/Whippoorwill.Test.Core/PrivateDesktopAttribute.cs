@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -16,6 +19,10 @@ namespace Whippoorwill.Test.Core;
 internal sealed class PrivateDesktopAttribute(string? shared = null) : Attribute, IWrapSetUpTearDown
 {
     private const uint AllDesktopRights = 0x01FF;
+    private const int ReportedSteps = 10;
+
+    [ThreadStatic]
+    private static Action<string>? _report;
 
     public TestCommand Wrap(TestCommand command)
     {
@@ -26,6 +33,62 @@ internal sealed class PrivateDesktopAttribute(string? shared = null) : Attribute
     internal static string GetName(string desktop)
     {
         return $"whippoorwill-{Environment.ProcessId}-{desktop}";
+    }
+
+    /// <summary>Notes what the test does next, to explain a timeout.</summary>
+    internal static void Report(string step)
+    {
+        _report?.Invoke(step);
+    }
+
+    /// <summary>Runs an action on a dedicated thread and hidden desktop.</summary>
+    internal static void Run(string name, TimeSpan limit, Action action)
+    {
+        var desktop = CreateDesktop(name, 0, 0, 0, AllDesktopRights, 0);
+        if (desktop == 0)
+        {
+            Assert.Ignore("a private test desktop could not be created");
+        }
+
+        ExceptionDispatchInfo? failure = null;
+        var steps = new ConcurrentQueue<string>();
+        var started = Stopwatch.GetTimestamp();
+        var thread = new Thread(() =>
+        {
+            string? last = null;
+            _report = step =>
+            {
+                // Polling repeats the same step.
+                if (step != last)
+                {
+                    steps.Enqueue($"{Stopwatch.GetElapsedTime(started).TotalSeconds:0.0} s: {step}");
+                    last = step;
+                }
+            };
+            try
+            {
+                Assert.That(SetThreadDesktop(desktop), Is.True);
+                action();
+            }
+            catch (Exception e)
+            {
+                failure = ExceptionDispatchInfo.Capture(e);
+            }
+        })
+        {
+            IsBackground = true
+        };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        var finished = thread.Join(limit);
+        CloseDesktop(desktop);
+
+        Assert.That(
+            finished,
+            Is.True,
+            () => $"the test did not finish within {limit.TotalSeconds} seconds. Its last steps:\n" +
+                string.Join('\n', steps.TakeLast(ReportedSteps)));
+        failure?.Throw();
     }
 
     [DllImport("user32.dll", EntryPoint = "CreateDesktopW", CharSet = CharSet.Unicode)]
@@ -47,35 +110,7 @@ internal sealed class PrivateDesktopAttribute(string? shared = null) : Attribute
     {
         public override TestResult Execute(TestExecutionContext context)
         {
-            var desktop = CreateDesktop(name, 0, 0, 0, AllDesktopRights, 0);
-            if (desktop == 0)
-            {
-                Assert.Ignore("a private test desktop could not be created");
-            }
-
-            ExceptionDispatchInfo? failure = null;
-            var thread = new Thread(() =>
-            {
-                try
-                {
-                    Assert.That(SetThreadDesktop(desktop), Is.True);
-                    context.CurrentResult = innerCommand.Execute(context);
-                }
-                catch (Exception e)
-                {
-                    failure = ExceptionDispatchInfo.Capture(e);
-                }
-            })
-            {
-                IsBackground = true
-            };
-            thread.SetApartmentState(ApartmentState.STA);
-            thread.Start();
-            var finished = thread.Join(TimeSpan.FromSeconds(20));
-            CloseDesktop(desktop);
-
-            Assert.That(finished, Is.True, "the test did not finish within 20 seconds");
-            failure?.Throw();
+            Run(name, TimeSpan.FromSeconds(20), () => context.CurrentResult = innerCommand.Execute(context));
             return context.CurrentResult;
         }
     }
