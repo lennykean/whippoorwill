@@ -97,7 +97,9 @@ internal sealed class UiaControlLocator(
         }
 
         var path = tree.FindPathToWindow(top).Take(32).ToArray();
-        if (IsInputControl(element) && path.FirstOrDefault(IsInputControl) is { } hit)
+        if (IsInputControl(element) &&
+            path.FirstOrDefault(part => part.Role == "ListItem" || IsInputControl(part)) is { } hit &&
+            !IsRowAround(hit))
         {
             // A native date editor can resolve to one of its spinners in the legacy tree.
             if (element.Role == "Edit" && hit.Role == "Spinner" && path.Any(part => MatchesDate(part, window)))
@@ -114,8 +116,8 @@ internal sealed class UiaControlLocator(
         }
 
         // An icon inside a field can belong to the field. Browser chrome has a separate document.
-        var isCovered = FindPageAddress(element) is { } page
-            ? FindPageAddress(top) != page && !IsAround(place)
+        var isCovered = FindPages(element).FirstOrDefault() is { } page
+            ? !FindPages(top).Contains(page) && !IsAround(place)
             : !bounds.Contains(place) && IsApart(top);
         if (isCovered)
         {
@@ -139,15 +141,22 @@ internal sealed class UiaControlLocator(
             return nearest?.GetBounds(window) is { } around && !IsAround(around);
         }
 
+        // A suggestion can lie over a control, but a control can also be a part of a list item.
+        bool IsRowAround(UiaElement hit)
+        {
+            return hit.Role == "ListItem" && hit.GetBounds(window) is { } row && IsAround(row);
+        }
+
         bool IsAround(PixelRect outer)
         {
             return tree.FindPathToWindow(element).Any(control => control.GetBounds(window) == outer);
         }
 
-        // The two providers can round document bounds differently on scaled displays.
-        string? FindPageAddress(UiaElement start)
+        // Pages can be nested. The two providers can round document bounds differently on scaled displays.
+        IEnumerable<string?> FindPages(UiaElement start)
         {
-            return tree.FindPathToWindow(start).LastOrDefault(control => control.Role == "Document")?.Address;
+            return tree.FindPathToWindow(start).Where(control => control.Role == "Document")
+                .Select(control => control.Address);
         }
     }
 

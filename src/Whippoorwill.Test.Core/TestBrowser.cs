@@ -1,10 +1,14 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Net;
+using System.Net.Sockets;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Threading;
 
 using NUnit.Framework;
@@ -24,25 +28,50 @@ internal sealed class TestBrowser : IDisposable
     private const int ExtendedLimits = 9;
 
     /// <summary>Reports live field values and focus in the title independently of the accessibility tree.</summary>
+    /// <remarks>Waits for the first paint, because Chromium drops earlier input. A blank page never paints.</remarks>
     private const string Report =
         """
         <script>
         const read = x => `${x.id}[${x.value ?? x.textContent}]`;
-        setInterval(() => document.title = 'Page ' + [...document.querySelectorAll('[id]')].map(read).join(' ') +
-            ` focus[${document.activeElement.id}]`, 20);
+        const report = () => document.title = 'Page ' + [...document.querySelectorAll('[id]')].map(read).join(' ') +
+            ` focus[${document.activeElement.id}]`;
+        setInterval(() => performance.getEntriesByType('paint').length > 0 && report(), 20);
         </script>
         """;
 
-    /// <summary>Seeds address bar suggestions that cover all but its left edge.</summary>
-    private const string Bookmarks =
+    /// <summary>Script that counts how often the page stopped drawing, such as when a window covers it.</summary>
+    /// <remarks>The visibility events are not enough. A page inside of another page can stop without one.</remarks>
+    internal const string StopWatch =
+        """
+        let stops = 0, asked = 0, isStopped = false;
+        const hasStopped = () => {
+            if (!performance.getEntriesByType('paint').length) return false;
+            if (!asked) {
+                asked = performance.now();
+                requestAnimationFrame(() => setTimeout(() => [asked, isStopped] = [0, false], 100));
+            }
+            if (isStopped || performance.now() - asked < 1000) return false;
+            stops++;
+            return isStopped = true;
+        };
+        """;
+
+    /// <summary>Seeds the bookmarks bar, and address bar suggestions that are tall enough to cover a page's top.</summary>
+    private static readonly string Bookmarks =
         """
         {"version":1,"roots":{
         "bookmark_bar":{"type":"folder","id":"1","name":"Bar","children":[
         {"type":"url","id":"4","name":"First bookmark","url":"about:blank"},
-        {"type":"url","id":"5","name":"Second bookmark","url":"about:blank"}]},
-        "other":{"type":"folder","id":"2","name":"Other","children":[]},
+        {"type":"url","id":"5","name":"Second bookmark","url":"about:blank"},
+        {"type":"url","id":"14","name":"Third bookmark","url":"about:blank"}]},
+        "other":{"type":"folder","id":"2","name":"Other","children":[SHELVES]},
         "synced":{"type":"folder","id":"3","name":"Synced","children":[]}}}
-        """;
+        """.Replace("SHELVES", string.Join(',', Enumerable.Range(6, 8).Select(id =>
+            $$"""{"type":"url","id":"{{id}}","name":"Shelf {{id}}","url":"http://localhost/shelf/{{id}}"}""")));
+
+    /// <summary>Shows the bookmarks bar in every browser.</summary>
+    private const string Preferences =
+        """{"bookmark_bar":{"show_on_all_tabs":true},"vivaldi":{"bookmarks":{"bar":{"visible":true}}}}""";
 
     private static readonly TimeSpan StartTime = TimeSpan.FromSeconds(15);
     private static readonly TimeSpan EndTime = TimeSpan.FromSeconds(60);
@@ -50,21 +79,24 @@ internal sealed class TestBrowser : IDisposable
     private readonly string _path;
     private readonly string _desktop;
     private readonly nint _job;
+    private readonly bool _hasAppWindows;
+    private readonly HttpListener _server;
+    private readonly ConcurrentDictionary<string, string> _pages = [];
     private readonly Queue<WindowInfo> _windows = new();
-    private int _pages;
 
-    /// <summary>Uses the requested installed browser or the default test browser.</summary>
-    internal TestBrowser(string desktop, string? browser = null)
+    /// <summary>Uses the installed browser with this program name. A build server must have it.</summary>
+    internal TestBrowser(string desktop, string browser)
     {
-        var path = browser is null
-            ? AppLauncher.ResolveExecutablePath("msedge") ?? AppLauncher.ResolveExecutablePath("chrome")
-            : AppLauncher.ResolveExecutablePath(browser);
+        var path = AppLauncher.ResolveExecutablePath(browser);
         if (path is null)
         {
-            Assert.Ignore(browser is null ? "neither Edge nor Chrome is installed" : $"{browser} is not installed");
+            var problem = $"{browser} is not installed";
+            Assert.That(Environment.GetEnvironmentVariable("CI"), Is.Not.EqualTo("true"), problem);
+            Assert.Ignore(problem);
         }
 
         _path = path;
+        _hasAppWindows = browser != "opera";
 
         // The job closes the browser even if the test host exits unexpectedly.
         _desktop = desktop;
@@ -74,7 +106,9 @@ internal sealed class TestBrowser : IDisposable
         ThrowIfFailed(SetInformationJobObject(_job, ExtendedLimits, in limits, Marshal.SizeOf<JobLimits>()));
         var profile = Directory.CreateDirectory(Path.Combine(Folder, "profile", "Default")).FullName;
         File.WriteAllText(Path.Combine(profile, "Bookmarks"), Bookmarks);
-        File.WriteAllText(Path.Combine(profile, "Preferences"), """{"bookmark_bar":{"show_on_all_tabs":true}}""");
+        File.WriteAllText(Path.Combine(profile, "Preferences"), Preferences);
+        _server = StartServer();
+        new Thread(ServePages) { IsBackground = true }.Start();
     }
 
     internal string Folder { get; }
@@ -84,6 +118,7 @@ internal sealed class TestBrowser : IDisposable
     public void Dispose()
     {
         CloseHandle(_job);
+        _server.Close();
 
         // Wait for browser processes to release the profile files.
         for (var started = Stopwatch.GetTimestamp(); Directory.Exists(Folder); Thread.Sleep(50))
@@ -97,6 +132,18 @@ internal sealed class TestBrowser : IDisposable
             {
             }
         }
+    }
+
+    /// <summary>Listens on a free port, because the HTTP server of Windows cannot choose one.</summary>
+    private static HttpListener StartServer()
+    {
+        using var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        var port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        probe.Stop();
+        var server = new HttpListener { Prefixes = { $"http://localhost:{port}/" } };
+        server.Start();
+        return server;
     }
 
     private static void ThrowIfFailed(bool succeeded)
@@ -141,15 +188,17 @@ internal sealed class TestBrowser : IDisposable
     /// <summary>Opens the supplied HTML in a new window and waits for the page's first report.</summary>
     /// <param name="desktop">The private desktop running the tools.</param>
     /// <param name="body">The page body and scripts.</param>
-    /// <param name="hasAddressBar">Use a standard browser window when true or an app window when false.</param>
+    /// <param name="hasAddressBar">
+    /// Use a standard browser window when true or an app window when false. Opera has only standard windows.
+    /// </param>
     internal BrowserPage Open(RealDesktop desktop, string body, bool hasAddressBar)
     {
-        var file = Path.Combine(Folder, $"{++_pages}.html");
-        File.WriteAllText(file, $"<!doctype html><meta charset=utf-8>{body}{Report}");
+        var name = $"{_pages.Count + 1}.html";
+        _pages[$"/{name}"] = $"<!doctype html><meta charset=utf-8>{body}{Report}";
         var catalog = desktop.Get<IWindowCatalog>();
         var known = catalog.Enumerate().Select(window => window.Handle).ToHashSet();
-        var address = new Uri(file).AbsoluteUri;
-        Start(hasAddressBar ? address : $"--app={address}");
+        var address = _server.Prefixes.Single() + name;
+        Start(hasAddressBar || !_hasAppWindows ? ["--new-window", address] : [$"--app={address}"]);
         for (var started = Stopwatch.GetTimestamp(); Stopwatch.GetElapsedTime(started) < StartTime; Thread.Sleep(20))
         {
             if (catalog.Enumerate().FirstOrDefault(IsOpened) is { } window)
@@ -181,8 +230,38 @@ internal sealed class TestBrowser : IDisposable
         }
     }
 
+    /// <summary>Serves the pages, because a page from a file can lack the suggestions of a datalist.</summary>
+    private void ServePages()
+    {
+        while (_server.IsListening)
+        {
+            try
+            {
+                Answer(_server.GetContext());
+            }
+            catch (Exception e) when (e is HttpListenerException or InvalidOperationException)
+            {
+                // The browser gave up on this request, or the server is closed.
+            }
+        }
+    }
+
+    private void Answer(HttpListenerContext context)
+    {
+        using var response = context.Response;
+        if (_pages.TryGetValue(context.Request.Url!.AbsolutePath, out var page))
+        {
+            response.ContentType = "text/html";
+            response.OutputStream.Write(Encoding.UTF8.GetBytes(page));
+        }
+        else
+        {
+            response.StatusCode = (int)HttpStatusCode.NotFound;
+        }
+    }
+
     /// <summary>Starts the browser or forwards a new page to the existing process.</summary>
-    private void Start(string page)
+    private void Start(string[] page)
     {
         string[] arguments =
         [
@@ -201,7 +280,7 @@ internal sealed class TestBrowser : IDisposable
                 "--disable-backgrounding-occluded-windows", "--disable-gpu", "--disable-renderer-backgrounding"
             },
             "--disable-sync",
-            page
+            .. page
         ];
         var startup = new StartupInfo { Size = Marshal.SizeOf<StartupInfo>(), Desktop = _desktop };
         var line = string.Join(' ', arguments.Select(argument => $"\"{argument}\"")).ToCharArray();

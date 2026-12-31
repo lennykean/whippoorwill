@@ -238,27 +238,50 @@ internal sealed class BrowserPageInvoker(
             return null;
         }
 
-        // Wake the document before checking ownership. Chromium can park it under a hidden window.
-        thumbnail.RequestFrame(window);
         using var dpi = win32.EnterPerMonitorDpiAwareness();
-        if (tree.FindAt(window.Handle, hit.ScreenPoint) is not { } found)
+        if (FindPath(window, hit.ScreenPoint) is not { } path)
         {
             return null;
         }
 
         // A hit on a button or link can resolve to its text child.
-        var path = tree.FindPathToWindow(found).Take(32).ToArray();
-        if (path.Length < 2 || path[^1].Role != "Document" ||
-            win32.GetRootAncestor(path[^1].Window) != window.Handle)
-        {
-            return null;
-        }
-
-        var control = found.Role == "Text" ? path[1] : found;
+        var control = path[0].Role == "Text" ? path[1] : path[0];
         return !control.IsPassword && control.IsEnabled && !control.IsOffscreen &&
             control.GetBounds(window) is { } bounds && bounds.Contains(target.Point)
                 ? new PageControl(path[^1], control, bounds)
                 : null;
+    }
+
+    /// <summary>Wakes the document, then resolves a hit on it up to the window.</summary>
+    private UiaElement[]? FindPath(WindowInfo window, PixelPoint screenPoint)
+    {
+        // Chromium parks the document of a covered page under a hidden window, and returns it with a delay.
+        for (var attempt = 0; attempt < 10; attempt++)
+        {
+            if (attempt > 0)
+            {
+                Thread.Sleep(50);
+            }
+
+            thumbnail.RequestFrame(window);
+            if (tree.FindAt(window.Handle, screenPoint) is not { } found)
+            {
+                return null;
+            }
+
+            var path = tree.FindPathToWindow(found).Take(32).ToArray();
+            if (path.Length < 2 || path[^1].Role != "Document")
+            {
+                return null;
+            }
+
+            if (win32.GetRootAncestor(path[^1].Window) == window.Handle)
+            {
+                return path;
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Matches a legacy hit to the native UIA provider. Legacy selection can steal focus.</summary>
@@ -287,7 +310,14 @@ internal sealed class BrowserPageInvoker(
             ? page.Control.Role is "Group" or "Document" && page.Bounds.Contains(bounds)
             : control.Role == page.Control.Role && bounds == page.Bounds &&
                 control.AutomationId == page.Control.AutomationId;
-        return matches ? new PageControl(document, control, bounds) : null;
+        if (!matches)
+        {
+            return null;
+        }
+
+        // A page inside of another page has its own document, and only that one reports the selection of its text.
+        var owner = tree.FindPathToWindow(control).FirstOrDefault(part => part.Role == "Document") ?? document;
+        return new PageControl(owner, control, bounds);
     }
 
     private sealed record PageControl(UiaElement Document, UiaElement Control, PixelRect Bounds);
