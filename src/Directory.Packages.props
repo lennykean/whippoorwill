@@ -17,5 +17,6 @@
     <PackageVersion Include="Roslynator.Formatting.Analyzers" Version="4.13.1" />
     <PackageVersion Include="SkiaSharp" Version="4.148.0" />
     <PackageVersion Include="System.CommandLine" Version="2.0.0" />
+    <PackageVersion Include="WixToolset.UI.wixext" Version="5.0.2" />
   </ItemGroup>
 </Project>

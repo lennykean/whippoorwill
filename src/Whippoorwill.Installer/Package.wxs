@@ -1,0 +1,53 @@
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs"
+     xmlns:ui="http://wixtoolset.org/schemas/v4/wxs/ui">
+
+  <Package Name="Whippoorwill"
+           Manufacturer="Lenny Kean"
+           Version="$(var.ProductVersion)"
+           Scope="perUser"
+           UpgradeCode="5A7B0C52-0B0E-4C0D-9E0B-6B8B7F3C1D94">
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of Whippoorwill is already installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Property Id="ARPURLINFOABOUT" Value="https://github.com/lennykean/whippoorwill" />
+    <!-- Keeps running servers alive during an upgrade. -->
+    <Property Id="MSIRESTARTMANAGERCONTROL" Value="Disable" />
+    <Property Id="WIXUI_INSTALLDIR" Value="INSTALLFOLDER" />
+    <Property Id="WIXUI_EXITDIALOGOPTIONALTEXT"
+              Value="Open a new terminal to use the whip command. The README explains how to connect an MCP client." />
+
+    <StandardDirectory Id="LocalAppDataFolder">
+      <Directory Id="ProgramsFolder" Name="Programs">
+        <Directory Id="INSTALLFOLDER" Name="Whippoorwill" />
+      </Directory>
+    </StandardDirectory>
+
+    <Feature Id="Whippoorwill" Title="Whippoorwill">
+      <Component Directory="INSTALLFOLDER" Guid="0E0C3B0B-5E1F-4C59-8B51-2F1B5F0D7A63">
+        <RegistryValue Root="HKCU" Key="Software\Whippoorwill" Name="Installed" Type="integer" Value="1" KeyPath="yes" />
+        <File Source="$(var.AppDir)\whip.exe" />
+        <File Source="$(var.AppDir)\libSkiaSharp.dll" />
+        <Environment Id="Path" Name="PATH" Value="[INSTALLFOLDER]" Action="set" Part="last" System="no" />
+        <RemoveFolder Id="RemoveInstallFolder" On="uninstall" />
+        <RemoveFolder Id="RemoveProgramsFolder" Directory="ProgramsFolder" On="uninstall" />
+      </Component>
+    </Feature>
+
+    <UI>
+      <ui:WixUI Id="WixUI_InstallDir" />
+      <Publish Dialog="WelcomeDlg"
+               Control="Next"
+               Event="NewDialog"
+               Value="VerifyReadyDlg"
+               Condition="NOT Installed"
+               Order="10" />
+      <Publish Dialog="VerifyReadyDlg"
+               Control="Back"
+               Event="NewDialog"
+               Value="WelcomeDlg"
+               Condition="NOT Installed"
+               Order="10" />
+    </UI>
+  </Package>
+</Wix>

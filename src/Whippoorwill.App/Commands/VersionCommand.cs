@@ -12,8 +12,10 @@ internal sealed class VersionCommand : Command
         Aliases.Add("-v");
         SetAction(_ =>
         {
-            var version = Assembly.GetExecutingAssembly().GetName().Version?.ToString(3) ?? "0.0.1";
-            Console.WriteLine(version);
+            var version = Assembly.GetExecutingAssembly()
+                .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "0.0.1";
+
+            Console.WriteLine(version.Split('+')[0]);
         });
     }
 }

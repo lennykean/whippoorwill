@@ -14,59 +14,91 @@ Multiple agents can run side by side, each with its own session, private clipboa
 
 ## Quick start
 
-Whippoorwill ships as a single executable named `whip.exe`. You can download a prebuilt release or build it from source, then register it with your MCP client.
+Install Whippoorwill, then connect it to your MCP client. It runs on 64-bit Windows 10 (version 2004) or later.
 
-### Requirements
+### Install
 
-- **To run `whip.exe` (Native AOT release or AOT build):** 64-bit Windows 10 (version 2004) or later. No .NET SDK or Visual Studio installation is required.
-- **To build from source:** The [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) and Visual Studio C++ build tools (**Desktop development with C++** workload) for Native AOT compilation. Without the C++ build tools, you can publish a non-AOT binary that requires the .NET 10 runtime.
+With the [.NET 10 SDK](https://dotnet.microsoft.com/download/dotnet/10.0) or later, you can skip this step: an MCP client can [run Whippoorwill straight from NuGet](#connect-an-mcp-client).
 
-### Install or build
+Otherwise, choose one of the two options. Both add the `whip` command to your `PATH`, so open a new terminal afterward.
 
-**Option 1: Download a release**
+**Option 1: Windows installer**
 
-Download `whippoorwill-win-x64.zip` from the repository's Releases page and extract `whip.exe` to a local folder, such as `%LOCALAPPDATA%\Whippoorwill\bin\`.
+[**Download the installer**](https://github.com/lennykean/whippoorwill/releases/latest/download/whippoorwill-win-x64.msi) and run it. It needs neither .NET nor administrator rights, and installs to `%LOCALAPPDATA%\Programs\Whippoorwill`. The installer is not signed, so Windows can show a warning first: choose **More info > Run anyway**. To upgrade, run the installer of the new version. To uninstall, use **Settings > Apps**.
 
-**Option 2: Build from source**
+**Option 2: .NET tool**
 
-From the root of the repository, publish `whip.exe` to a target folder:
-
-```powershell
-dotnet publish src/Whippoorwill.App -c Release -o "$env:LOCALAPPDATA\Whippoorwill\bin"
-```
-
-If you do not have the Visual Studio C++ build tools installed, add `-p:PublishAot=false`:
+With the .NET 10 SDK or later:
 
 ```powershell
-dotnet publish src/Whippoorwill.App -c Release -p:PublishAot=false -o "$env:LOCALAPPDATA\Whippoorwill\bin"
+dotnet tool install -g Whippoorwill
 ```
 
-The non-AOT build behaves identically, but starts more slowly and requires the .NET 10 runtime on the machine.
+To upgrade, run `dotnet tool update -g Whippoorwill`. To uninstall, run `dotnet tool uninstall -g Whippoorwill`.
+
+Close your MCP clients before you update the .NET tool or uninstall, because they keep `whip` running. The Windows installer can upgrade while they are open, and they use the new version after a restart. Your settings in `%LOCALAPPDATA%\Whippoorwill` are kept.
+
+You can also [build from source](docs/development.md#build-test-and-publish).
 
 ### Connect an MCP client
 
+`whip mcp` starts the stdio MCP server. `dnx` comes with the .NET SDK and, like `npx`, downloads and runs the newest version without an installation. `dnx` and the .NET tool are scripts, so clients start them through `cmd`.
+
 **Claude Code**
 
-Register `whip.exe` globally so Claude Code can start it in any project:
-
 ```powershell
-claude mcp add -s user whippoorwill -- "$env:LOCALAPPDATA\Whippoorwill\bin\whip.exe" mcp
+# Straight from NuGet, without an installation
+claude mcp add -s user whippoorwill -- cmd /c dnx Whippoorwill --yes mcp
+
+# Windows installer
+claude mcp add -s user whippoorwill -- whip mcp
+
+# .NET tool
+claude mcp add -s user whippoorwill -- cmd /c whip mcp
 ```
 
 **Other MCP clients (Claude Desktop, Cursor, VS Code, etc.)**
 
-Add a stdio server entry pointing to `whip.exe` with the `mcp` subcommand (running `whip.exe` with no arguments also starts the stdio MCP server):
+Straight from NuGet, without an installation:
 
 ```json
 {
   "mcpServers": {
     "whippoorwill": {
-      "command": "C:\\Users\\<you>\\AppData\\Local\\Whippoorwill\\bin\\whip.exe",
+      "command": "cmd",
+      "args": ["/c", "dnx", "Whippoorwill", "--yes", "mcp"]
+    }
+  }
+}
+```
+
+With the Windows installer:
+
+```json
+{
+  "mcpServers": {
+    "whippoorwill": {
+      "command": "whip",
       "args": ["mcp"]
     }
   }
 }
 ```
+
+With the .NET tool:
+
+```json
+{
+  "mcpServers": {
+    "whippoorwill": {
+      "command": "cmd",
+      "args": ["/c", "whip", "mcp"]
+    }
+  }
+}
+```
+
+Restart a client that was open during the installation, or it does not find `whip`.
 
 You can also inspect the tool schemas or run a single tool from the command line with `whip tools` and `whip call`.
 
@@ -106,3 +138,7 @@ Example `%LOCALAPPDATA%\Whippoorwill\config.json`:
 ## Development
 
 See the [development guide](docs/development.md) for building, testing, and a high-level overview of the architecture.
+
+## License
+
+MIT License. See [LICENSE](LICENSE) for details.

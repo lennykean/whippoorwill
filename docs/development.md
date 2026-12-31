@@ -23,6 +23,24 @@ dotnet publish src/Whippoorwill.App -c Release -p:PublishAot=false -o $env:TEMP\
 
 The solution uses central package management ([Directory.Packages.props](../src/Directory.Packages.props)) and enforces `TreatWarningsAsErrors` with StyleCop, Meziantou, and Roslynator analyzers ([Directory.Build.props](../src/Directory.Build.props)).
 
+### Installer and .NET tool
+
+Both contain the native `whip.exe`, so they need the C++ build tools. From the repository root:
+
+```powershell
+dotnet publish src/Whippoorwill.App -c Release -o publish -p:Version=1.2.3
+dotnet build src/Whippoorwill.Installer --no-incremental -c Release -o artifacts -p:Version=1.2.3 -p:AppDir="$PWD/publish"
+
+# The package with whip.exe, then the one that users install, which points to it
+dotnet pack src/Whippoorwill.App -c Release -o artifacts/packages -p:Version=1.2.3
+dotnet pack src/Whippoorwill.App -c Release -o artifacts/packages -p:Version=1.2.3 -p:RuntimeIdentifier=
+
+# Install the tool from the packages into a temporary folder and run it
+./scripts/verify-packages.ps1 -Version 1.2.3 -Artifacts artifacts -ToolOnly
+```
+
+Without `-ToolOnly`, the script also installs, upgrades, and removes the Windows installer for the current user, as it does on the build server.
+
 ## Project structure
 
 | Project | Responsibility |
@@ -33,6 +51,7 @@ The solution uses central package management ([Directory.Packages.props](../src/
 | [Whippoorwill.Windows](../src/Whippoorwill.Windows) | UI Automation inspection, background input dispatch, app launching, JSONL tracing, and the SkiaSharp bird cursor overlay |
 | [Whippoorwill.Mcp](../src/Whippoorwill.Mcp) | MCP stdio server setup, `start_session`, and per-session routing |
 | [Whippoorwill.App](../src/Whippoorwill.App) | `whip.exe` entrypoint, config/env loading, and CLI subcommands (`mcp`, `call`, `tools`, `version`, `help`) |
+| [Whippoorwill.Installer](../src/Whippoorwill.Installer) | Per-user Windows installer, built with WiX and not a part of the solution |
 | [Whippoorwill.Test.Core](../src/Whippoorwill.Test.Core) | NUnit unit, private-desktop, and Chromium integration tests |
 
 ## High-level architecture
@@ -61,3 +80,19 @@ dotnet test src/Whippoorwill.slnx -c Release --filter "FullyQualifiedName~TryCap
 - **Unit tests:** Test `Core` and helpers against in-memory fakes with no real windows.
 - **Private-desktop and browser tests:** Tests marked `[PrivateDesktop]` open real Win32, WinForms, or Chromium windows on an isolated, hidden Windows desktop so they do not disturb your desktop. They are skipped automatically if private desktop creation is unavailable.
 - **Browsers:** The browser tests run in Chrome, Edge, Brave, Opera, and Vivaldi. Whippoorwill finds each one by its registered path or in `PATH`, so an extracted copy works too. A browser that is not installed is skipped by name, but fails the tests if the environment variable `CI` is `true`, as it is on GitHub, where each browser has its own job.
+
+## Releases
+
+A release tag looks like `v1.2.3`, with an optional prerelease suffix such as `v1.2.3-rc.1`. The tagged commit must be in `main`:
+
+```powershell
+git tag v1.2.3 <commit>
+git push github v1.2.3
+```
+
+Once all tests pass, the [workflow](../.github/workflows/build.yml) builds and verifies the packages with the version of the tag, publishes the .NET tool to nuget.org, and creates a GitHub release with the installer and a zip. The download link in the README always leads to the newest release that is not a prerelease. Pushes without a tag build and verify the same packages, but publish nothing. Their packages are in the `release` artifact of the run.
+
+Before the first release, set up [NuGet trusted publishing](https://learn.microsoft.com/nuget/nuget-org/trusted-publishing):
+
+1. On nuget.org, open **Trusted Publishing** in the menu of your user name and add a policy with the repository owner `lennykean`, the repository `whippoorwill`, the workflow file `build.yml`, and the environment `nuget`.
+2. In the GitHub repository, create the environment `nuget` with the variable `NUGET_USER`, set to your nuget.org user name.

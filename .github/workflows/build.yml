@@ -76,8 +76,8 @@ jobs:
   build:
     needs: [test, browser]
     runs-on: windows-latest
-    permissions:
-      contents: write # to make releases
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v7
 
@@ -85,26 +85,122 @@ jobs:
       - name: Choose the .NET 10 SDK
         run: dotnet new globaljson --sdk-version 10.0.100 --roll-forward latestFeature
 
+      - name: Set version
+        id: version
+        run: |
+          $version = '0.0.0-dev'
+          if ($env:GITHUB_REF -like 'refs/tags/v*') {
+              $version = $env:GITHUB_REF_NAME.Substring(1)
+              $number = '(0|[1-9][0-9]*)'
+              if ($version -notmatch "^$number\.$number\.$number(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$") {
+                  throw "Tag $env:GITHUB_REF_NAME is not v<major>.<minor>.<patch>[-<prerelease>]."
+              }
+          }
+          "version=$version" >> $env:GITHUB_OUTPUT
+
       - name: Build whip.exe
-        run: dotnet publish src/Whippoorwill.App -c Release -o publish
+        run: dotnet publish src/Whippoorwill.App -c Release -o publish -p:Version=${{ steps.version.outputs.version }}
 
       - name: Zip
-        run: Compress-Archive -Path publish/* -DestinationPath whippoorwill-win-x64.zip
-
-      - name: Attach the zip to the release of the tag
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          TOKEN: ${{ github.token }}
         run: |
-          $releases = "$env:GITHUB_API_URL/repos/$env:GITHUB_REPOSITORY/releases"
-          $headers = @{ Authorization = "Bearer $env:TOKEN" }
-          $release = try {
-              Invoke-RestMethod "$releases/tags/$env:GITHUB_REF_NAME" -Headers $headers
-          }
-          catch {
-              $new = @{ tag_name = $env:GITHUB_REF_NAME; name = $env:GITHUB_REF_NAME } | ConvertTo-Json
-              Invoke-RestMethod $releases -Method Post -Headers $headers -ContentType application/json -Body $new
-          }
-          $upload = $release.upload_url -replace '\{.*'
-          Invoke-RestMethod "${upload}?name=whippoorwill-win-x64.zip" -Method Post -Headers $headers `
-              -ContentType application/octet-stream -InFile whippoorwill-win-x64.zip
+          New-Item artifacts -ItemType Directory
+          Compress-Archive -Path publish/* -DestinationPath artifacts/whippoorwill-win-x64.zip
+
+      - name: Build the installer
+        run: >-
+          dotnet build src/Whippoorwill.Installer --no-incremental -c Release -o artifacts
+          -p:Version=${{ steps.version.outputs.version }} -p:AppDir="$PWD/publish"
+
+      - name: Pack the .NET tool
+        run: |
+          $pack = 'pack', 'src/Whippoorwill.App', '-c', 'Release', '-o', 'artifacts/packages'
+          dotnet @pack -p:Version=${{ steps.version.outputs.version }}
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet @pack -p:Version=${{ steps.version.outputs.version }} -p:RuntimeIdentifier=
+
+      - name: Verify the installer and the .NET tool
+        run: ./scripts/verify-packages.ps1 -Version ${{ steps.version.outputs.version }} -Artifacts artifacts
+
+      - uses: actions/upload-artifact@v7
+        if: github.server_url == 'https://github.com'
+        with:
+          name: release
+          path: |
+            artifacts/*.msi
+            artifacts/*.zip
+            artifacts/packages/*.nupkg
+          if-no-files-found: error
+
+  publish-tool:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v') && github.repository == 'lennykean/whippoorwill'
+    runs-on: ubuntu-latest
+    environment: nuget
+    permissions:
+      contents: read
+      id-token: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Require the tagged commit on main
+        run: git merge-base --is-ancestor "$GITHUB_SHA" origin/main
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: artifacts
+
+      - name: NuGet login
+        uses: NuGet/login@8d196754b4036150537f80ac539e15c2f1028841 # v1.2.0
+        id: nuget
+        with:
+          user: ${{ vars.NUGET_USER }}
+
+      # Whippoorwill depends on the win-x64 package, so it goes last.
+      - name: Publish the .NET tool
+        env:
+          NUGET_API_KEY: ${{ steps.nuget.outputs.NUGET_API_KEY }}
+        run: |
+          for package in "Whippoorwill.win-x64.$VERSION" "Whippoorwill.$VERSION"; do
+            dotnet nuget push "artifacts/packages/$package.nupkg" \
+              --source https://api.nuget.org/v3/index.json --api-key "$NUGET_API_KEY" --skip-duplicate
+          done
+
+  release:
+    needs: [build, publish-tool]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.build.outputs.version }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release
+          path: artifacts
+
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          release_args=(--verify-tag)
+          if [[ "$VERSION" == *-* ]]; then
+            release_args+=(--prerelease --latest=false)
+          fi
+          gh release create "$GITHUB_REF_NAME" artifacts/*.msi artifacts/*.zip \
+            --title "$VERSION" --notes "" "${release_args[@]}"

@@ -1,0 +1,23 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-10-17/server.schema.json",
+  "name": "io.github.lennykean/whippoorwill",
+  "description": "Background computer-use MCP server for Windows",
+  "version": "VERSION",
+  "packages": [
+    {
+      "registryType": "nuget",
+      "registryBaseUrl": "https://api.nuget.org",
+      "identifier": "Whippoorwill",
+      "version": "VERSION",
+      "transport": {
+        "type": "stdio"
+      },
+      "packageArguments": [],
+      "environmentVariables": []
+    }
+  ],
+  "repository": {
+    "url": "https://github.com/lennykean/whippoorwill",
+    "source": "github"
+  }
+}
