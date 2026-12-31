@@ -8,6 +8,11 @@
   <strong>Background computer-use MCP server for Windows</strong>
 </p>
 
+<p align="center">
+  <a href="https://github.com/lennykean/whippoorwill/actions/workflows/build.yml?query=branch%3Amain"><img src="https://github.com/lennykean/whippoorwill/actions/workflows/build.yml/badge.svg?branch=main" alt="Build" /></a>
+  <a href="https://www.nuget.org/packages/Whippoorwill"><img src="https://img.shields.io/nuget/v/Whippoorwill" alt="NuGet" /></a>
+</p>
+
 Whippoorwill is a computer-use [MCP](https://modelcontextprotocol.io) server for Windows that lets one or more AI agents operate your desktop without taking over your machine. Unlike typical computer-use tools that hijack your mouse and keyboard, Whippoorwill works against background, covered, and minimized apps (restoring minimized windows behind your active work without stealing focus) so you can keep working uninterrupted.
 
 Multiple agents can run side by side, each with its own session, private clipboard, and color-coded cursor. Every click, drag, and edit stays visible as a small whip-poor-will flies unobtrusively across the screen to each target.
